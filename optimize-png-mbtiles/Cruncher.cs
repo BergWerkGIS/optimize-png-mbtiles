@@ -38,9 +38,6 @@ namespace optimizepngmbtiles {
 
 			try {
 
-				ThreadPool.SetMinThreads(_cs.Threads, _cs.Threads);
-				ThreadPool.SetMaxThreads(_cs.Threads, _cs.Threads);
-
 				string sqliteFile = Path.GetFullPath(_cs.MbTilesPath);
 				double sizeStart = getFileSize(sqliteFile);
 				Console.WriteLine($"sqlite: {sqliteFile}");
@@ -64,21 +61,51 @@ namespace optimizepngmbtiles {
 					return;
 				}
 
-				List<List<TileData>> batches = [];
-
-				Console.WriteLine($"getting tile ids and creating batches of size [{_cs.BatchSize}] ...");
 
 				using (SqliteCommand cmd = conn.CreateCommand()) {
 					cmd.CommandType = CommandType.Text;
-					//cmd.CommandText = "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles where zoom_level";
-					cmd.CommandText = "SELECT zoom_level, tile_column, tile_row FROM tiles where zoom_level";
+
+					// sqlite seems to be case insensitive by default
+					cmd.CommandText = "SELECT value FROM metadata where name like 'FoRmat'";
+					object? objFormat = await cmd.ExecuteScalarAsync();
+					if (null == objFormat) {
+						Console.WriteLine("MBTiles file does not contain format information, aborting");
+						return;
+					}
+
+					string format = objFormat.ToString()?.ToLower() ?? "";
+					if (
+						!format.Equals("png", StringComparison.InvariantCultureIgnoreCase)
+						&& !format.Equals("jpg", StringComparison.InvariantCultureIgnoreCase)
+					) {
+						Console.WriteLine("MBTiles file does not contain png or jpg tiles, aborting");
+						return;
+					}
+
+					Console.WriteLine($"MBTiles file contains tiles in format [{format}]");
+					Console.WriteLine($"getting tile ids and creating batches of size [{_cs.BatchSize}] ...");
+
+					cmd.CommandText = "SELECT count(zoom_level) FROM tiles";
+					object? tilesCount = await cmd.ExecuteScalarAsync();
+					long tileCounter = 0;
+					long batchCounter = 0;
+
+					cmd.CommandText = "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles";
+
+					List<TileData> workItem = new(_cs.BatchSize);
 					using (SqliteDataReader reader = await cmd.ExecuteReaderAsync()) {
+
 						if (!reader.HasRows) {
 							Console.WriteLine("MBTiles file does not contain any tiles");
 							return;
 						}
-						List<TileData> workItem = new(_cs.BatchSize);
+
+
+
 						while (await reader.ReadAsync()) {
+
+							tileCounter++;
+
 							int z = Convert.ToInt32(reader[0]);
 							long x = Convert.ToInt64(reader[1]);
 							long y = Convert.ToInt64(reader[2]);
@@ -89,46 +116,40 @@ namespace optimizepngmbtiles {
 								y = y,
 							};
 
+							if (reader[3] is byte[] dataTmp) {
+								if (dataTmp.Length < 10) {
+									Console.WriteLine($"skipping tile with invalid data, TMS: {z}/{x}/{y}");
+									continue;
+								}
+								td.original = new byte[dataTmp.Length];
+								Array.Copy(dataTmp, td.original, dataTmp.Length);
+							} else {
+								Console.WriteLine("invalid data");
+								continue;
+							}
+
+
 							workItem.Add(td);
 
-							/////////////////////
-							///////////////////////
-							///////////////
-							/// TODO: last batch might get lost
-							/////////////////////
-							/////////////////////
-							/////////////////////
-							/////////////////////
-
 							if (workItem.Count == _cs.BatchSize) {
-								batches.Add(workItem);
+								batchCounter++;
+								//Console.WriteLine($"created batch #{batchCounter}, crunching ...");
+								await CrunchTileBatch(conn, workItem, format);
 								workItem = new List<TileData>(_cs.BatchSize);
+
+								TimeSpan tillNow = DateTime.Now.Subtract(_dtStart);
+								double tps = (double)tileCounter / (double)tillNow.TotalSeconds;
+								Console.WriteLine(Invariant($"{tileCounter,8} of {tilesCount} | {tps:0.##} tps (crunch + update) | {tillNow.Hours}h {tillNow.Minutes}m {tillNow.Seconds}s"));
 							}
 						}
 					}
+
+					await CrunchTileBatch(conn, workItem, format);
 				}
 
+
+
 				Console.WriteLine("done creating batches, processing ...");
-
-				//foreach (List<TileData> workItem in batches) {
-				//	ThreadPool.QueueUserWorkItem((crunchTileBatch, new List<TileData>(workItem));
-				//}
-
-				//while (ThreadPool.PendingWorkItemCount > 0) {
-				//	await Task.Delay(1000);
-				//}
-
-				ParallelOptions parallelOptions = new() {
-					MaxDegreeOfParallelism = _cs.Threads,
-				};
-
-				await Parallel.ForEachAsync(batches, parallelOptions, async (workItem, ct) => {
-					await crunchTileBatch(workItem);
-				});
-
-
-				Console.WriteLine($"cnter:{_cnter} CompletedWorkItemCount:{ThreadPool.CompletedWorkItemCount}");
-
 
 				DateTime dtVacStart = DateTime.Now;
 				try {
@@ -160,86 +181,33 @@ namespace optimizepngmbtiles {
 				Console.WriteLine("ERROR:");
 				Console.WriteLine(ex.ToString());
 			} finally {
-				//if (null != _conn) {
-				//	_conn.Close();
-				//	_conn.Dispose();
-				//	_conn = null;
-				//}
 			}
 		}
 
 
 
 
-		private static async Task crunchTileBatch(object paramData) {
+		private static async Task CrunchTileBatch(SqliteConnection connection, List<TileData> tileIds,string format) {
 
-			Thread.CurrentThread.Priority = ThreadPriority.Lowest;
-
-			if (paramData is not List<TileData> tileIds) {
-				Console.WriteLine("invalid batch data");
+			if (null == tileIds
+				|| 0 == tileIds.Count
+			) {
 				return;
 			}
 
-			if (null == tileIds) {
-				return;
-			}
-
-			foreach (TileData tileId in tileIds) {
-
-				// debug message in case of error
-				string debugQuery = $"SELECT * FROM TILES WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
-
-				try {
-					byte[]? data = null;
-					using (SqliteConnection conn = new(_connStr)) {
-						await conn.OpenAsync();
-						using (SqliteCommand cmd = conn.CreateCommand()) {
-							cmd.CommandType = CommandType.Text;
-							cmd.CommandText = $"SELECT tile_data FROM tiles WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
-							using (SqliteDataReader reader = await cmd.ExecuteReaderAsync()) {
-								if (!reader.HasRows) { Console.WriteLine("no data"); return; }
-								if (!reader.Read()) { return; }
-								if (reader[0] is byte[] dataTmp) {
-									data = new byte[dataTmp.Length];
-									Array.Copy(dataTmp, data, dataTmp.Length);
-									tileId.original = data;
-								} else {
-									Console.WriteLine("invalid data");
-									continue;
-								}
-							}
-						}
-					}
-
-
-
-					long cnter = Interlocked.Increment(ref _cnter);
-
-					if (0 == cnter % 5000) {
-						DateTime dtCurrent = DateTime.Now;
-						TimeSpan elapsed = dtCurrent.Subtract(_dtStart);
-						double tps = ((double)cnter) / elapsed.TotalSeconds;
-						//Console.WriteLine($"{Environment.NewLine}{cnter} {_dtStart:yyyyMMdd HHmmss} => {dtCurrent:yyyyMMdd HHmmss} {elapsed.Hours}h {elapsed.Minutes}m {elapsed.Seconds}s");
-						Console.WriteLine(Invariant($"{cnter,6} {elapsed.Hours,2}h {elapsed.Minutes,2}m {elapsed.Seconds,2}s {tps,7:0.0} tiles/second   batches left:{ThreadPool.PendingWorkItemCount}"));
-					}
-				} catch (Exception ex) {
-					string msg = $"""
-						ERROR processing tile [{tileId}]:
-						{ex}
-						"""
-					;
-					Console.WriteLine(msg);
-				}
-			}
-
+			//Console.WriteLine($"crunching batch of size [{tileIds.Count}] with {_cs.Threads} threads ...");
 
 			Parallel.ForEach(tileIds.Where(t => null != t.original), new ParallelOptions() {
 				MaxDegreeOfParallelism = _cs.Threads,
 			}, tileId => {
 				try {
 
+					// don't mess with the thread pool: the thread might be assigned to do other work,
+					// and we don't want to mess with that by changing thread priorities.
+					//Thread.CurrentThread.Priority = ThreadPriority.Lowest;
+
 					//optimize
-					byte[] optimized = ImageQuantWrapper.Process(tileId.original!, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
+					byte[]? optimized = ImageQuantWrapper.Process(tileId.original!, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
 					if (null == optimized) {
 						Console.WriteLine($"optimization failed, TMS: {tileId}");
 						return;
@@ -256,36 +224,49 @@ namespace optimizepngmbtiles {
 				}
 			});
 
-
-			using SqliteConnection connection = new(_connStr);
-			await connection.OpenAsync();
+			//Console.WriteLine($"done crunching batch of size [{tileIds.Count}], flushing to database ...");
+			//using SqliteConnection connection = new(_connStr);
+			//await connection.OpenAsync();
 			using SqliteCommand command = connection.CreateCommand();
 			command.Parameters.Add("@img", SqliteType.Blob);
 			command.Parameters.Add("@z", SqliteType.Integer);
 			command.Parameters.Add("@x", SqliteType.Integer);
 			command.Parameters.Add("@y", SqliteType.Integer);
 
-			async Task FlushAsync() {
+			try {
+				async Task FlushAsync() {
 
-				using SqliteTransaction sqliteTransaction = connection.BeginTransaction();
-				command.Transaction = sqliteTransaction;
+					using SqliteTransaction sqliteTransaction = connection.BeginTransaction();
+					command.Transaction = sqliteTransaction;
 
-				foreach (TileData tileData in tileIds.Where(t => null != t.optimized)) {
-					command.CommandText = $"UPDATE tiles SET tile_data=@img WHERE zoom_level=@z AND tile_column=@x and tile_row=@y";
-					command.Parameters["@img"].Value = tileData.optimized;
-					command.Parameters["@z"].Value = tileData.z;
-					command.Parameters["@x"].Value = tileData.x;
-					command.Parameters["@y"].Value = tileData.y;
-					int rowsAffected = await command.ExecuteNonQueryAsync();
-					if (1 != rowsAffected) {
-						Console.WriteLine($"rowsAffected != 1, flushing: {tileData}");
-						continue;
+					foreach (TileData tileData in tileIds.Where(t => null != t.optimized)) {
+						command.CommandText = $"UPDATE tiles SET tile_data=@img WHERE zoom_level=@z AND tile_column=@x and tile_row=@y";
+						command.Parameters["@img"].Value = tileData.optimized;
+						command.Parameters["@z"].Value = tileData.z;
+						command.Parameters["@x"].Value = tileData.x;
+						command.Parameters["@y"].Value = tileData.y;
+						int rowsAffected = await command.ExecuteNonQueryAsync();
+						if (1 != rowsAffected) {
+							Console.WriteLine($"rowsAffected != 1, flushing: {tileData}");
+							continue;
+						}
 					}
-				}
-				await sqliteTransaction.CommitAsync();
-			}
 
-			await FlushAsync();
+					//Console.WriteLine($"committing batch of size [{tileIds.Count}] ...");
+					await sqliteTransaction.CommitAsync();
+					//Console.WriteLine($"committed batch of size [{tileIds.Count}]");
+				}
+
+				await FlushAsync();
+			} catch (Exception ex) {
+				Console.WriteLine($"ERROR flushing batch of size [{tileIds.Count}] to database:");
+				Console.WriteLine(ex.ToString());
+			} finally {
+				foreach (var td in tileIds) {
+					td.original = null;
+					td.optimized = null;
+				}
+			}
 		}
 
 

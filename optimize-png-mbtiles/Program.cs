@@ -1,8 +1,10 @@
-using System;
-using System.IO;
-using System.Collections.Generic;
-
 using Mono.Options;
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 
@@ -24,8 +26,10 @@ namespace optimizepngmbtiles {
 
 		static async Task<int> Main(string[] args) {
 
+			//Thread.CurrentThread.Priority = ThreadPriority.Lowest;
+			Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
-			CruncherSettings cs = new CruncherSettings();
+			CruncherSettings cs = new();
 
 			var options = new OptionSet {
 				{"f|mbtiles=", $"Path to MBTiles", (string mb)=> cs.MbTilesPath=mb },

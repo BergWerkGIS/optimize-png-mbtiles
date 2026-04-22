@@ -45,11 +45,11 @@ namespace ImageQuant {
 		/// </summary>
 		/// <param name="bytesPngIn"></param>
 		/// <returns></returns>
-		public static byte[] Process(byte[] bytesPngIn, int minQuality, int maxQuality, int speed) {
+		public static byte[]? Process(byte[] bytesPngIn, int minQuality, int maxQuality, int speed) {
 
 			try {
 
-				byte[] origRaw = null;
+				byte[]? origRaw = null;
 				int width = -1;
 				int height = -1;
 
@@ -106,7 +106,7 @@ namespace ImageQuant {
 		/// <param name="maxQuality"></param>
 		/// <param name="speed">1: slowest-beast quality, 10: fastest and rough</param>
 		/// <returns>PNG bytes!!!!!</returns>
-		public static byte[] Compress(
+		public static byte[]? Compress(
 			byte[] bytesOrig
 			, int width
 			, int height
@@ -167,7 +167,7 @@ namespace ImageQuant {
 				// APPLY PALETTE
 				liq_palette liqPal = (liq_palette)Marshal.PtrToStructure(ImageQuant.liq_get_palette(ptrImgResult), typeof(liq_palette));
 
-				byte[] bytesOut = null;
+				byte[]? bytesOut = null;
 				using (Bitmap bmpOut = new Bitmap(width, height, PixelFormat.Format8bppIndexed)) {
 
 					ColorPalette pal = bmpOut.Palette;
