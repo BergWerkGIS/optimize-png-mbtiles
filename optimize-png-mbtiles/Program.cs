@@ -60,6 +60,36 @@ namespace optimizepngmbtiles {
 				return 1;
 			}
 
+			if (cs.MinQuality < 0 || cs.MinQuality > 100) {
+				Console.WriteLine($"Invalid min-quality: {cs.MinQuality}. Must be between 0 and 100.");
+				return 1;
+			}
+
+			if (cs.MaxQuality < 0 || cs.MaxQuality > 100) {
+				Console.WriteLine($"Invalid max-quality: {cs.MaxQuality}. Must be between 0 and 100.");
+				return 1;
+			}
+
+			if (cs.MinQuality > cs.MaxQuality) {
+				Console.WriteLine($"min-quality ({cs.MinQuality}) cannot be greater than max-quality ({cs.MaxQuality})");
+				return 1;
+			}
+
+			if (cs.Speed < 1 || cs.Speed > 11) {
+				Console.WriteLine($"Invalid speed: {cs.Speed}. Must be between 1 (slowest/best) and 11 (fastest/rough).");
+				return 1;
+			}
+
+			if (cs.Threads < 1) {
+				Console.WriteLine($"Invalid threads: {cs.Threads}. Must be at least 1.");
+				return 1;
+			}
+
+			if (cs.BatchSize < 1) {
+				Console.WriteLine($"Invalid batch-size: {cs.BatchSize}. Must be at least 1.");
+				return 1;
+			}
+
 
 			Console.WriteLine("Using parameters:");
 			Console.WriteLine(cs.ToString());
