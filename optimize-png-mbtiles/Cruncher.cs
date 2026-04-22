@@ -8,6 +8,7 @@ using System.Data;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Linq;
 
 using static System.FormattableString;
 
@@ -21,7 +22,8 @@ namespace optimizepngmbtiles {
 		private static CruncherSettings _cs;
 		private static DateTime _dtStart;
 		private static long _cnter = 0;
-		private static SqliteConnection _conn;
+		//private static SqliteConnection _conn;
+		private static string _connStr;
 
 
 		public Cruncher(CruncherSettings cs) {
@@ -42,19 +44,25 @@ namespace optimizepngmbtiles {
 				double sizeStart = getFileSize(sqliteFile);
 				Console.WriteLine($"sqlite: {sqliteFile}");
 				Console.WriteLine(Invariant($"size: {sizeStart:0.00}GB"));
-				string connStr = $"Data Source={sqliteFile};Pooling=True;Cache=Shared";
-				_conn = new SqliteConnection(connStr);
-				await _conn.OpenAsync();
+				_connStr = $"Data Source={sqliteFile};Pooling=True;Cache=Shared";
+				using SqliteConnection conn = new(_connStr);
+				await conn.OpenAsync();
 
-				executeCmd("PRAGMA synchronous=OFF");
-				executeCmd("PRAGMA count_changes=OFF");
-				executeCmd("PRAGMA journal_mode=MEMORY");
-				executeCmd("PRAGMA temp_store=MEMORY");
-				executeCmd("PRAGMA cache_size=-1280000");
+				await executeCmd("""
+					PRAGMA synchronous=OFF;
+					PRAGMA count_changes=OFF";
+					PRAGMA journal_mode=MEMORY");
+					PRAGMA temp_store=MEMORY");
+					PRAGMA cache_size=-1280000");
+					PRAGMA mmap_size=268435456
+					"""
+				);
 
 				List<List<TileData>> batches = [];
 
-				using (SqliteCommand cmd = _conn.CreateCommand()) {
+				Console.WriteLine($"getting tile ids and creating batches of size [{_cs.BatchSize}] ...");
+
+				using (SqliteCommand cmd = conn.CreateCommand()) {
 					cmd.CommandType = CommandType.Text;
 					//cmd.CommandText = "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles where zoom_level";
 					cmd.CommandText = "SELECT zoom_level, tile_column, tile_row FROM tiles where zoom_level";
@@ -94,6 +102,7 @@ namespace optimizepngmbtiles {
 					}
 				}
 
+				Console.WriteLine("done creating batches, processing ...");
 
 				//foreach (List<TileData> workItem in batches) {
 				//	ThreadPool.QueueUserWorkItem((crunchTileBatch, new List<TileData>(workItem));
@@ -118,10 +127,13 @@ namespace optimizepngmbtiles {
 				DateTime dtVacStart = DateTime.Now;
 				try {
 					Console.WriteLine("VACUUM ....  ");
-					using (SqliteCommand cmd = _conn.CreateCommand()) {
-						cmd.CommandType = CommandType.Text;
-						cmd.CommandText = "VACUUM;";
-						cmd.ExecuteNonQuery();
+					using (SqliteConnection connectionVacuum = new(_connStr)) {
+						await connectionVacuum.OpenAsync();
+						using (SqliteCommand cmd = conn.CreateCommand()) {
+							cmd.CommandType = CommandType.Text;
+							cmd.CommandText = "VACUUM;";
+							cmd.ExecuteNonQuery();
+						}
 					}
 				} catch (Exception ex) {
 					Console.WriteLine("Error compressing database:");
@@ -142,11 +154,11 @@ namespace optimizepngmbtiles {
 				Console.WriteLine("ERROR:");
 				Console.WriteLine(ex.ToString());
 			} finally {
-				if (null != _conn) {
-					_conn.Close();
-					_conn.Dispose();
-					_conn = null;
-				}
+				//if (null != _conn) {
+				//	_conn.Close();
+				//	_conn.Dispose();
+				//	_conn = null;
+				//}
 			}
 		}
 
@@ -157,8 +169,14 @@ namespace optimizepngmbtiles {
 
 			Thread.CurrentThread.Priority = ThreadPriority.Lowest;
 
-			List<TileData> tileIds = paramData as List<TileData>;
-			if (null == tileIds) { return; }
+			if (paramData is not List<TileData> tileIds) {
+				Console.WriteLine("invalid batch data");
+				return;
+			}
+
+			if (null == tileIds) {
+				return;
+			}
 
 			foreach (TileData tileId in tileIds) {
 
@@ -167,22 +185,24 @@ namespace optimizepngmbtiles {
 
 				try {
 					byte[] data = null;
-					using (SqliteCommand cmd = _conn.CreateCommand()) {
-						cmd.CommandType = CommandType.Text;
-						cmd.CommandText = $"SELECT tile_data FROM tiles WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
-						using (SqliteDataReader reader = await cmd.ExecuteReaderAsync()) {
-							if (!reader.HasRows) { Console.WriteLine("no data"); return; }
-							if (!reader.Read()) { return; }
-							if (reader[0] is byte[] dataTmp) {
-								data = new byte[dataTmp.Length];
-								Array.Copy(dataTmp, data, dataTmp.Length);
-							} else {
-								Console.WriteLine("invalid data");
-								continue;
+					using (SqliteConnection conn = new(_connStr)) {
+						await conn.OpenAsync();
+						using (SqliteCommand cmd = conn.CreateCommand()) {
+							cmd.CommandType = CommandType.Text;
+							cmd.CommandText = $"SELECT tile_data FROM tiles WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
+							using (SqliteDataReader reader = await cmd.ExecuteReaderAsync()) {
+								if (!reader.HasRows) { Console.WriteLine("no data"); return; }
+								if (!reader.Read()) { return; }
+								if (reader[0] is byte[] dataTmp) {
+									data = new byte[dataTmp.Length];
+									Array.Copy(dataTmp, data, dataTmp.Length);
+								} else {
+									Console.WriteLine("invalid data");
+									continue;
+								}
 							}
 						}
 					}
-
 
 					//optimize
 					byte[] optimized = ImageQuantWrapper.Process(data, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
@@ -191,17 +211,7 @@ namespace optimizepngmbtiles {
 						continue;
 					}
 
-					// write 
-					using (SqliteCommand cmdUpdate = _conn.CreateCommand()) {
-						cmdUpdate.CommandType = CommandType.Text;
-						cmdUpdate.CommandText = $"UPDATE tiles SET tile_data=@img WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
-						cmdUpdate.Parameters.AddWithValue("@img", optimized);
-						int rowsAffected = await cmdUpdate.ExecuteNonQueryAsync();
-						if (1 != rowsAffected) {
-							Console.WriteLine($"rowsAffected != 1: {debugQuery}");
-							continue;
-						}
-					}
+					tileId.optimized = optimized;
 
 					long cnter = Interlocked.Increment(ref _cnter);
 
@@ -221,7 +231,39 @@ namespace optimizepngmbtiles {
 					Console.WriteLine(msg);
 				}
 			}
+
+
+			using SqliteConnection connection = new(_connStr);
+			await connection.OpenAsync();
+			using SqliteCommand command = connection.CreateCommand();
+			command.Parameters.Add("@img", SqliteType.Blob);
+			command.Parameters.Add("@z", SqliteType.Integer);
+			command.Parameters.Add("@x", SqliteType.Integer);
+			command.Parameters.Add("@y", SqliteType.Integer);
+
+			async Task FlushAsync() {
+
+				using SqliteTransaction sqliteTransaction = connection.BeginTransaction();
+				command.Transaction = sqliteTransaction;
+
+				foreach (TileData tileData in tileIds.Where(t => null != t.optimized)) {
+					command.CommandText = $"UPDATE tiles SET tile_data=@img WHERE zoom_level=@z AND tile_column=@x and tile_row=@y";
+					command.Parameters["@img"].Value = tileData.optimized;
+					command.Parameters["@z"].Value = tileData.z;
+					command.Parameters["@x"].Value = tileData.x;
+					command.Parameters["@y"].Value = tileData.y;
+					int rowsAffected = await command.ExecuteNonQueryAsync();
+					if (1 != rowsAffected) {
+						Console.WriteLine($"rowsAffected != 1, flushing: {tileData}");
+						continue;
+					}
+				}
+				await sqliteTransaction.CommitAsync();
+			}
+
+			await FlushAsync();
 		}
+
 
 
 		private double getFileSize(string fileName) {
@@ -230,16 +272,19 @@ namespace optimizepngmbtiles {
 		}
 
 
-		public static bool executeCmd(string cmdSql) {
+		public static async Task<bool> executeCmd(string cmdSql) {
 
 			try {
 
-				using (SqliteCommand cmd = _conn.CreateCommand()) {
+				using (SqliteConnection conn = new(_connStr)) {
+					await conn.OpenAsync();
+					using (SqliteCommand cmd = conn.CreateCommand()) {
 
-					cmd.CommandType = CommandType.Text;
-					cmd.CommandText = cmdSql.ToString();
+						cmd.CommandType = CommandType.Text;
+						cmd.CommandText = cmdSql.ToString();
 
-					int rowsAffected = cmd.ExecuteNonQuery();
+						int rowsAffected = await cmd.ExecuteNonQueryAsync();
+					}
 				}
 
 				return true;

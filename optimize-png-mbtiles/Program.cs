@@ -13,6 +13,7 @@ namespace optimizepngmbtiles {
 		public int z;
 		public long x;
 		public long y;
+		public byte[]? optimized;
 		public override string ToString() { return $"{z}/{x}/{y}"; }
 	}
 
