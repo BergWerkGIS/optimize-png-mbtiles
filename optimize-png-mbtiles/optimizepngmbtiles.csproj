@@ -26,6 +26,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<PackageReference Include="libjpeg-turbo-native-windows" Version="3.0.0" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.7" />
 		<PackageReference Include="System.Drawing.Common" Version="10.0.7" />
 	</ItemGroup>

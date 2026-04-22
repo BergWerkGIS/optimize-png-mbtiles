@@ -139,6 +139,10 @@ namespace optimizepngmbtiles {
 								await CrunchTileBatch(conn, workItem, format);
 								workItem = new List<TileData>(_cs.BatchSize);
 
+								GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+								GC.WaitForPendingFinalizers();
+
+
 								TimeSpan tillNow = DateTime.Now.Subtract(_dtStart);
 								double tps = (double)tileCounter / (double)tillNow.TotalSeconds;
 								Console.WriteLine(Invariant($"{tileCounter,8} of {tilesCount} | {tps:0.##} tps (crunch + update) | {tillNow.Hours}h {tillNow.Minutes}m {tillNow.Seconds}s"));
@@ -209,7 +213,13 @@ namespace optimizepngmbtiles {
 					//Thread.CurrentThread.Priority = ThreadPriority.Lowest;
 
 					//optimize
-					byte[]? optimized = ImageQuantWrapper.Process(tileId.original!, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
+					// switch on the format, in case we want to support more formats in the future
+					byte[]? optimized = format switch {
+						"png" => ImageQuantWrapper.Process(tileId.original!, _cs.MinQuality, _cs.MaxQuality, _cs.Speed),
+						"jpg" => TurboJpegWrapper.Process(tileId.original!, _cs.MaxQuality),
+						_ => throw new NotSupportedException($"format [{format}] not supported"),
+					};
+
 					if (null == optimized) {
 						Console.WriteLine($"optimization failed, TMS: {tileId}");
 						return;
