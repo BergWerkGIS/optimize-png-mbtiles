@@ -1,8 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
 namespace optimizepngmbtiles {
+
+
 	public class CruncherSettings {
 
 		public CruncherSettings() {
@@ -10,7 +12,7 @@ namespace optimizepngmbtiles {
 			Threads = Environment.ProcessorCount;
 		}
 
-		public string MbTilesPath { get; set; }
+		public string? MbTilesPath { get; set; }
 
 		public int MinQuality { get; set; } = 0;
 		public int MaxQuality { get; set; } = 20;
@@ -20,9 +22,9 @@ namespace optimizepngmbtiles {
 
 
 		public override string ToString() {
-			StringBuilder sb = new StringBuilder();
+			StringBuilder sb = new();
 
-			sb.AppendLine($"MbTiles         : {MbTilesPath}");
+			sb.AppendLine($"MbTiles         : {MbTilesPath ?? "N/A"}");
 			sb.AppendLine($"Threads         : {Threads}");
 			sb.AppendLine($"Batch size      : {BatchSize}");
 			sb.AppendLine($"PNG min quality : {MinQuality}");

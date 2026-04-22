@@ -23,7 +23,7 @@ namespace ImageQuant {
 				}
 
 				byte[] bmpIn = File.ReadAllBytes(inFileName);
-				byte[] bmpOUt = Process(bmpIn, minQuality, maxQuality, speed);
+				byte[]? bmpOUt = Process(bmpIn, minQuality, maxQuality, speed);
 				if (null == bmpOUt) {
 					Console.WriteLine($"Error creating new PNG");
 					return false;
@@ -79,7 +79,7 @@ namespace ImageQuant {
 				}
 
 
-				byte[] bmpOut = ImageQuantWrapper.Compress(origRaw, width, height, minQuality: minQuality, maxQuality: maxQuality, speed: speed);
+				byte[]? bmpOut = ImageQuantWrapper.Compress(origRaw, width, height, minQuality: minQuality, maxQuality: maxQuality, speed: speed);
 				if (null == bmpOut) {
 					Console.WriteLine($"Error creating new PNG");
 					return null;

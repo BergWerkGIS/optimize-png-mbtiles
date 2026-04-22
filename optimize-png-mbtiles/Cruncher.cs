@@ -20,15 +20,17 @@ namespace optimizepngmbtiles {
 	public class Cruncher {
 
 
-		private static CruncherSettings _cs;
+		private CruncherSettings _cs;
 		private static DateTime _dtStart;
-		private static long _cnter = 0;
-		//private static SqliteConnection _conn;
-		private static string _connStr;
+		private string _sqliteFile;
+		private string _connStr;
+
 
 
 		public Cruncher(CruncherSettings cs) {
 			_cs = cs;
+			_sqliteFile = Path.GetFullPath(_cs.MbTilesPath ?? throw new ArgumentNullException(nameof(_cs.MbTilesPath)));
+			_connStr = $"Data Source={_sqliteFile};Pooling=True;Cache=Shared";
 		}
 
 
@@ -38,11 +40,11 @@ namespace optimizepngmbtiles {
 
 			try {
 
-				string sqliteFile = Path.GetFullPath(_cs.MbTilesPath);
-				double sizeStart = getFileSize(sqliteFile);
-				Console.WriteLine($"sqlite: {sqliteFile}");
+				double sizeStart = getFileSize(_sqliteFile);
+
+				Console.WriteLine($"sqlite: {_sqliteFile}");
 				Console.WriteLine(Invariant($"size: {sizeStart:0.00}GB"));
-				_connStr = $"Data Source={sqliteFile};Pooling=True;Cache=Shared";
+
 				using SqliteConnection conn = new(_connStr);
 				await conn.OpenAsync();
 
@@ -156,7 +158,7 @@ namespace optimizepngmbtiles {
 					Console.WriteLine("VACUUM ....  ");
 					using (SqliteConnection connectionVacuum = new(_connStr)) {
 						await connectionVacuum.OpenAsync();
-						using (SqliteCommand cmd = conn.CreateCommand()) {
+						using (SqliteCommand cmd = connectionVacuum.CreateCommand()) {
 							cmd.CommandType = CommandType.Text;
 							cmd.CommandText = "VACUUM;";
 							cmd.ExecuteNonQuery();
@@ -171,7 +173,7 @@ namespace optimizepngmbtiles {
 				TimeSpan spanOverall = dtStop.Subtract(_dtStart);
 				TimeSpan spanVac = dtStop.Subtract(dtVacStart);
 
-				double sizeDone = getFileSize(sqliteFile);
+				double sizeDone = getFileSize(_sqliteFile);
 
 				Console.WriteLine("");
 				Console.WriteLine(Invariant($"SIZE    : {sizeStart:0.00}GB => {sizeDone:0.00}GB"));
@@ -187,7 +189,7 @@ namespace optimizepngmbtiles {
 
 
 
-		private static async Task CrunchTileBatch(SqliteConnection connection, List<TileData> tileIds,string format) {
+		private async Task CrunchTileBatch(SqliteConnection connection, List<TileData> tileIds, string format) {
 
 			if (null == tileIds
 				|| 0 == tileIds.Count
@@ -277,7 +279,7 @@ namespace optimizepngmbtiles {
 		}
 
 
-		public static async Task<bool> executeCmd(string cmdSql) {
+		public async Task<bool> executeCmd(string cmdSql) {
 
 			try {
 
