@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
+
 using Mono.Options;
+using System.Threading.Tasks;
 
 
 namespace optimizepngmbtiles {
@@ -11,13 +13,14 @@ namespace optimizepngmbtiles {
 		public int z;
 		public long x;
 		public long y;
+		public override string ToString() { return $"{z}/{x}/{y}"; }
 	}
 
 
 	public class Program {
 
 
-		static int Main(string[] args) {
+		static async Task<int> Main(string[] args) {
 
 
 			CruncherSettings cs = new CruncherSettings();
@@ -37,8 +40,7 @@ namespace optimizepngmbtiles {
 			List<string> extra = new List<string>();
 			try {
 				extra = options.Parse(args);
-			}
-			catch (OptionException oe) {
+			} catch (OptionException oe) {
 				Console.WriteLine("Error parsing parameters:");
 				Console.WriteLine(oe.Message);
 				return 1;
@@ -66,7 +68,7 @@ namespace optimizepngmbtiles {
 			Console.WriteLine();
 
 			Cruncher cruncher = new Cruncher(cs);
-			cruncher.Go();
+			await cruncher.Go();
 
 
 			return 0;

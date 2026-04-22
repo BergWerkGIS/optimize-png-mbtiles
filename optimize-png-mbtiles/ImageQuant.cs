@@ -1,4 +1,4 @@
-﻿/*
+/*
 This is an example demonstrating use of libimagequant from C#.
 This example code can be freely copied under CC0 (public domain) license.
 */
@@ -42,7 +42,7 @@ namespace ImageQuant {
 
 
 
-	class imagequant {
+	class ImageQuant {
 
 		//private const string DLLNAME = @"imagequant.dll";
 		//private const string DLLNAME = @"libimagequant.a";

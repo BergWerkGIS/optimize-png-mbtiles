@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -122,30 +122,30 @@ namespace ImageQuant {
 
 			try {
 
-				ptrAttr = imagequant.liq_attr_create();
+				ptrAttr = ImageQuant.liq_attr_create();
 				if (ptrAttr == IntPtr.Zero) {
 					Console.WriteLine("can't create attr");
 					return null;
 				}
 
-				ptrImgSrc = imagequant.liq_image_create_rgba(ptrAttr, bytesOrig, width, height, gamma);
+				ptrImgSrc = ImageQuant.liq_image_create_rgba(ptrAttr, bytesOrig, width, height, gamma);
 				if (ptrImgSrc == IntPtr.Zero) {
 					Console.WriteLine("can't create image");
 					return null;
 				}
 
-				var errQual = imagequant.liq_set_quality(ptrAttr, minQuality, maxQuality);
+				var errQual = ImageQuant.liq_set_quality(ptrAttr, minQuality, maxQuality);
 				if (liq_error.LIQ_OK != errQual) {
 					Console.WriteLine("can't set quality");
 					return null;
 				}
-				var errSpeed = imagequant.liq_set_speed(ptrAttr, speed);
+				var errSpeed = ImageQuant.liq_set_speed(ptrAttr, speed);
 				if (liq_error.LIQ_OK != errSpeed) {
 					Console.WriteLine("can't set speed");
 					return null;
 				}
 
-				ptrImgResult = imagequant.liq_quantize_image(ptrAttr, ptrImgSrc);
+				ptrImgResult = ImageQuant.liq_quantize_image(ptrAttr, ptrImgSrc);
 				if (ptrImgResult == IntPtr.Zero) {
 					Console.WriteLine("can't quantize image");
 					return null;
@@ -157,7 +157,7 @@ namespace ImageQuant {
 				var buffer_size = bytesOrig.Length;
 				var bytesRemapped = new byte[buffer_size];
 
-				var err = imagequant.liq_write_remapped_image(ptrImgResult, ptrImgSrc, bytesRemapped, (UIntPtr)buffer_size);
+				var err = ImageQuant.liq_write_remapped_image(ptrImgResult, ptrImgSrc, bytesRemapped, (UIntPtr)buffer_size);
 				if (err != liq_error.LIQ_OK) {
 					Console.WriteLine("remapping error");
 					return null;
@@ -165,7 +165,7 @@ namespace ImageQuant {
 
 
 				// APPLY PALETTE
-				liq_palette liqPal = (liq_palette)Marshal.PtrToStructure(imagequant.liq_get_palette(ptrImgResult), typeof(liq_palette));
+				liq_palette liqPal = (liq_palette)Marshal.PtrToStructure(ImageQuant.liq_get_palette(ptrImgResult), typeof(liq_palette));
 
 				byte[] bytesOut = null;
 				using (Bitmap bmpOut = new Bitmap(width, height, PixelFormat.Format8bppIndexed)) {
@@ -211,7 +211,8 @@ namespace ImageQuant {
 
 					using (MemoryStream msOut = new MemoryStream()) {
 						bmpOut.Save(msOut, ImageFormat.Png);
-						bytesOut = msOut.GetBuffer();
+						//bytesOut = msOut.GetBuffer();
+						bytesOut = msOut.ToArray();
 					}
 				}
 
@@ -222,9 +223,9 @@ namespace ImageQuant {
 				return null;
 			}
 			finally {
-				imagequant.liq_image_destroy(ptrImgSrc);
-				imagequant.liq_result_destroy(ptrImgResult);
-				imagequant.liq_attr_destroy(ptrAttr);
+				ImageQuant.liq_image_destroy(ptrImgSrc);
+				ImageQuant.liq_result_destroy(ptrImgResult);
+				ImageQuant.liq_attr_destroy(ptrAttr);
 
 			}
 		}
