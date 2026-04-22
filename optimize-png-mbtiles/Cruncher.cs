@@ -6,11 +6,12 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Linq;
 
 using static System.FormattableString;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 
 namespace optimizepngmbtiles {
@@ -48,15 +49,20 @@ namespace optimizepngmbtiles {
 				using SqliteConnection conn = new(_connStr);
 				await conn.OpenAsync();
 
-				await executeCmd("""
+				bool pragmaOk = await executeCmd("""
 					PRAGMA synchronous=OFF;
-					PRAGMA count_changes=OFF";
-					PRAGMA journal_mode=MEMORY");
-					PRAGMA temp_store=MEMORY");
-					PRAGMA cache_size=-1280000");
+					PRAGMA count_changes=OFF;
+					PRAGMA journal_mode=MEMORY;
+					PRAGMA temp_store=MEMORY;
+					PRAGMA cache_size=-1280000;
 					PRAGMA mmap_size=268435456
 					"""
 				);
+
+				if (!pragmaOk) {
+					Console.Write("failed to set pragmas");
+					return;
+				}
 
 				List<List<TileData>> batches = [];
 
@@ -184,7 +190,7 @@ namespace optimizepngmbtiles {
 				string debugQuery = $"SELECT * FROM TILES WHERE zoom_level={tileId.z} AND tile_column={tileId.x} and tile_row={tileId.y}";
 
 				try {
-					byte[] data = null;
+					byte[]? data = null;
 					using (SqliteConnection conn = new(_connStr)) {
 						await conn.OpenAsync();
 						using (SqliteCommand cmd = conn.CreateCommand()) {
@@ -196,6 +202,7 @@ namespace optimizepngmbtiles {
 								if (reader[0] is byte[] dataTmp) {
 									data = new byte[dataTmp.Length];
 									Array.Copy(dataTmp, data, dataTmp.Length);
+									tileId.original = data;
 								} else {
 									Console.WriteLine("invalid data");
 									continue;
@@ -204,14 +211,7 @@ namespace optimizepngmbtiles {
 						}
 					}
 
-					//optimize
-					byte[] optimized = ImageQuantWrapper.Process(data, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
-					if (null == optimized) {
-						Console.WriteLine($"optimization failed, TMS: {debugQuery}");
-						continue;
-					}
 
-					tileId.optimized = optimized;
 
 					long cnter = Interlocked.Increment(ref _cnter);
 
@@ -231,6 +231,30 @@ namespace optimizepngmbtiles {
 					Console.WriteLine(msg);
 				}
 			}
+
+
+			Parallel.ForEach(tileIds.Where(t => null != t.original), new ParallelOptions() {
+				MaxDegreeOfParallelism = _cs.Threads,
+			}, tileId => {
+				try {
+
+					//optimize
+					byte[] optimized = ImageQuantWrapper.Process(tileId.original!, _cs.MinQuality, _cs.MaxQuality, _cs.Speed);
+					if (null == optimized) {
+						Console.WriteLine($"optimization failed, TMS: {tileId}");
+						return;
+					}
+
+					tileId.optimized = optimized;
+				} catch (Exception ex) {
+					string msg = $"""
+						ERROR optimizing tile [{tileId}]:
+						{ex}
+						"""
+					;
+					Console.WriteLine(msg);
+				}
+			});
 
 
 			using SqliteConnection connection = new(_connStr);
